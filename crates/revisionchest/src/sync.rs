@@ -86,6 +86,14 @@ impl HttpWiki {
     ///
     /// When the HTTP client cannot be built.
     pub fn new(domain: &str, max_retries: u32) -> io::Result<Self> {
+        if !is_host_name(domain) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "--domain {domain:?} is not a host name (lowercase letters, digits, dots, hyphens)"
+                ),
+            ));
+        }
         let user_agent = format!(
             "{}/{} ({})",
             std::env::var("UA_APP_NAME").unwrap_or_else(|_| "RevisionChest".into()),
@@ -121,21 +129,31 @@ impl HttpWiki {
 
 impl Wiki for HttpWiki {
     fn get(&self, params: &[(String, String)]) -> io::Result<String> {
+        // Wikimedia's API etiquette: back off while the database replicas lag
+        let mut params = params.to_vec();
+        if !params.iter().any(|(k, _)| k == "maxlag") {
+            params.push(("maxlag".into(), MAXLAG_SECONDS.to_string()));
+        }
         for attempt in 0..=self.max_retries {
-            let failure = match self
-                .client
-                .get(&self.api)
-                .query(params)
-                .send()
-                .and_then(reqwest::blocking::Response::text)
-            {
-                Ok(body) => match serde_json::from_str::<Value>(&body) {
-                    Ok(_) => return Ok(body),
-                    Err(e) => format!("failed to decode response: {e}"),
-                },
-                // a transport error ends no cycle: a dropped connection or a body cut
-                // off part way is as transient as a truncated one
-                Err(e) => format!("request failed: {e}"),
+            let (failure, after) = match self.client.get(&self.api).query(&params).send() {
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let retry_after = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    match response.text() {
+                        Ok(body) => match classify(status, retry_after.as_deref(), &body) {
+                            Reply::Ok => return Ok(body),
+                            Reply::Fail(why) => return Err(other(why)),
+                            Reply::Retry { why, after } => (why, after),
+                        },
+                        // a body cut off part way is as transient as a dropped connection
+                        Err(e) => (format!("request failed: {e}"), None),
+                    }
+                }
+                Err(e) => (format!("request failed: {e}"), None),
             };
             if attempt == self.max_retries {
                 return Err(other(format!(
@@ -143,7 +161,9 @@ impl Wiki for HttpWiki {
                     self.max_retries + 1
                 )));
             }
-            let delay = std::time::Duration::from_secs(2u64.pow(attempt.min(20)));
+            // the server's Retry-After when it gives one (maxlag, 429, 503), else exponential
+            let delay =
+                after.unwrap_or_else(|| std::time::Duration::from_secs(2u64.pow(attempt.min(20))));
             log(&format!(
                 "{failure} (attempt {}/{}). Retrying in {delay:?}",
                 attempt + 1,
@@ -153,6 +173,89 @@ impl Wiki for HttpWiki {
         }
         unreachable!("loop returns on the last attempt")
     }
+}
+
+/// The `maxlag` sent with every request: the API refuses (code `maxlag`, with a
+/// Retry-After) while its replicas are more than this many seconds behind.
+const MAXLAG_SECONDS: u32 = 5;
+
+/// The longest Retry-After honoured, so a bad header cannot stall a cycle for hours.
+const MAX_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What one API reply means for the request that got it.
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    /// a usable answer
+    Ok,
+    /// transient: try again, after the server's Retry-After if it gave one
+    Retry {
+        why: String,
+        after: Option<std::time::Duration>,
+    },
+    /// an answer that retrying will not change
+    Fail(String),
+}
+
+/// Classifies a reply by its status, Retry-After and body. An API error body is
+/// never an answer: read as one, a failed poll would look like "no changes" and
+/// the cycle would move its position past changes it never fetched.
+fn classify(status: u16, retry_after: Option<&str>, body: &str) -> Reply {
+    let after = retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| std::time::Duration::from_secs(s.max(1)).min(MAX_RETRY_AFTER));
+    let Ok(json) = serde_json::from_str::<Value>(body) else {
+        return Reply::Retry {
+            why: format!("HTTP {status}: failed to decode response"),
+            after,
+        };
+    };
+    if let Some(error) = json.get("error").filter(|e| e.is_object()) {
+        let code = error["code"].as_str().unwrap_or("unknown");
+        let info = error["info"].as_str().unwrap_or("");
+        let why = format!("API error {code}: {info}");
+        let transient = matches!(code, "maxlag" | "ratelimited" | "readonly")
+            || code.starts_with("internal_api_error");
+        return if transient {
+            Reply::Retry { why, after }
+        } else {
+            Reply::Fail(why)
+        };
+    }
+    match status {
+        200..=299 => Reply::Ok,
+        429 | 500..=599 => Reply::Retry {
+            why: format!("HTTP {status}"),
+            after,
+        },
+        _ => Reply::Fail(format!("HTTP {status}")),
+    }
+}
+
+/// A plain host name: lowercase labels of letters, digits and hyphens, joined by dots.
+fn is_host_name(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// The UTC day of an API timestamp, `YYYY-MM-DD`, which names a bundle file. None for
+/// anything else: the value comes from the server and becomes a path.
+fn utc_day(timestamp: &str) -> Option<String> {
+    let normalized = revisionchest_meta::timestamp::normalize_utc(timestamp)?;
+    let day = normalized.get(..10)?;
+    let b = day.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    (b.len() == 10 && digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10))
+        .then(|| day.to_string())
 }
 
 /// Minutes between polls when `--ongoing`: `--interval`, else `SYNC_INTERVAL`, else 10.
@@ -666,7 +769,7 @@ impl<'a> Syncer<'a> {
             ("action", "query"),
             ("prop", "revisions"),
             ("revids", ids.as_str()),
-            ("rvprop", "ids|timestamp|user|content|userid|flags"),
+            ("rvprop", "ids|timestamp|content|userid|flags"),
             ("rvslots", "main"),
             ("format", "json"),
             ("formatversion", "2"),
@@ -676,7 +779,7 @@ impl<'a> Syncer<'a> {
         .collect();
         let body = self.wiki.get(&params)?;
         let resp: Value = serde_json::from_str(&body).map_err(other)?;
-        Ok(parse_revisions(&resp, self.args.namespace.as_deref()))
+        parse_revisions(&resp, self.args.namespace.as_deref())
     }
 }
 
@@ -687,7 +790,14 @@ struct Fetched {
 
 /// The revisions in a `prop=revisions` (formatversion=2) response, grouped by
 /// UTC day so each daily bundle is appended once per batch.
-fn parse_revisions(resp: &Value, namespaces: Option<&[i64]>) -> BTreeMap<String, Vec<Fetched>> {
+///
+/// # Errors
+///
+/// When a revision's timestamp is not a UTC timestamp: it names the bundle file.
+fn parse_revisions(
+    resp: &Value,
+    namespaces: Option<&[i64]>,
+) -> io::Result<BTreeMap<String, Vec<Fetched>>> {
     let pages: Vec<&Value> = match &resp["query"]["pages"] {
         Value::Array(a) => a.iter().collect(),
         Value::Object(o) => o.values().collect(),
@@ -704,33 +814,36 @@ fn parse_revisions(resp: &Value, namespaces: Option<&[i64]>) -> BTreeMap<String,
         for rev in page["revisions"].as_array().into_iter().flatten() {
             let rev_id = rev["revid"].as_u64().unwrap_or(0);
             let timestamp = rev["timestamp"].as_str().unwrap_or("");
-            if rev_id == 0 || timestamp.len() < 10 {
+            if rev_id == 0 {
                 continue;
             }
+            let day = utc_day(timestamp).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("revision {rev_id} has timestamp {timestamp:?}, not a UTC timestamp"),
+                )
+            })?;
             let main = &rev["slots"]["main"];
             // A hidden revision comes back with `texthidden` and no content.
             let text_hidden = main["texthidden"].as_bool().unwrap_or(false)
                 || rev["texthidden"].as_bool().unwrap_or(false);
             let text = main["content"].as_str().unwrap_or("").to_string();
-            by_day
-                .entry(timestamp[..10].to_string())
-                .or_default()
-                .push(Fetched {
-                    header: RevisionHeader {
-                        page_id,
-                        ns,
-                        rev_id,
-                        parent_rev_id: rev["parentid"].as_u64().filter(|p| *p != 0),
-                        timestamp: timestamp.to_string(),
-                        user_id: rev["userid"].as_u64().unwrap_or(0),
-                        text_hidden,
-                    },
-                    text,
-                });
+            by_day.entry(day).or_default().push(Fetched {
+                header: RevisionHeader {
+                    page_id,
+                    ns,
+                    rev_id,
+                    parent_rev_id: rev["parentid"].as_u64().filter(|p| *p != 0),
+                    timestamp: timestamp.to_string(),
+                    user_id: rev["userid"].as_u64().unwrap_or(0),
+                    text_hidden,
+                },
+                text,
+            });
         }
     }
 
-    by_day
+    Ok(by_day)
 }
 
 /// Appends the revisions to `<output>/recentchanges/<day>.mwrev.zst`, reports
