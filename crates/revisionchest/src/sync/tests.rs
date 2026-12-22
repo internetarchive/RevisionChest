@@ -470,8 +470,8 @@ fn appended_offsets_locate_each_revision_across_batches_and_days() {
         "2026-10-19T02:00:00Z",
         "a later batch appends a new frame",
     )]);
-    append_revisions(parse_revisions(&batch1, None), dir.path(), &meta).unwrap();
-    append_revisions(parse_revisions(&batch2, None), dir.path(), &meta).unwrap();
+    append_revisions(parse_revisions(&batch1, None).unwrap(), dir.path(), &meta).unwrap();
+    append_revisions(parse_revisions(&batch2, None).unwrap(), dir.path(), &meta).unwrap();
     drop(meta);
     handle.join().unwrap();
 
@@ -516,9 +516,111 @@ fn namespace_filter_and_bad_rows() {
         ]}]}})
     };
     let r = resp(118, 1, "2026-10-19T00:00:00Z");
-    assert!(parse_revisions(&r, Some(&[0])).is_empty());
-    assert_eq!(parse_revisions(&r, Some(&[0, 118])).len(), 1);
-    assert!(parse_revisions(&resp(0, 0, ""), None).is_empty());
+    assert!(parse_revisions(&r, Some(&[0])).unwrap().is_empty());
+    assert_eq!(parse_revisions(&r, Some(&[0, 118])).unwrap().len(), 1);
+    assert!(parse_revisions(&resp(0, 0, ""), None).unwrap().is_empty());
+}
+
+#[test]
+fn a_timestamp_that_is_not_one_is_refused_not_used_as_a_file_name() {
+    let resp = |ts: &str| {
+        json!({"query": {"pages": [{"pageid": 7, "ns": 0, "title": "P7", "revisions": [
+            {"revid": 9, "parentid": 0, "timestamp": ts, "userid": 42,
+             "slots": {"main": {"content": "x", "contentmodel": "wikitext"}}}
+        ]}]}})
+    };
+    let days = parse_revisions(&resp("2026-12-22T01:02:03Z"), None).unwrap();
+    assert_eq!(days.keys().collect::<Vec<_>>(), ["2026-12-22"]);
+    for bad in [
+        "../../../etc/x",
+        "2026-12-22/../../x",
+        "é2026-12-22T00:00:00Z",
+        "",
+        "2026-12-2",
+        "abcd-ef-ghT00:00:00Z",
+    ] {
+        assert!(parse_revisions(&resp(bad), None).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn replies_are_classified_and_error_bodies_are_never_answers() {
+    use std::time::Duration;
+    let ok = r#"{"batchcomplete": true, "query": {"recentchanges": []}}"#;
+    assert_eq!(classify(200, None, ok), Reply::Ok);
+    let maxlag = r#"{"error": {"code": "maxlag", "info": "Waiting for a database server: 6 seconds lagged."}}"#;
+    assert_eq!(
+        classify(200, Some("5"), maxlag),
+        Reply::Retry {
+            why: "API error maxlag: Waiting for a database server: 6 seconds lagged.".into(),
+            after: Some(Duration::from_secs(5))
+        }
+    );
+    assert!(
+        matches!(classify(429, Some("120"), "{}"), Reply::Retry { after: Some(d), .. } if d == Duration::from_secs(120))
+    );
+    assert!(matches!(
+        classify(503, None, "<html>busy</html>"),
+        Reply::Retry { after: None, .. }
+    ));
+    assert!(
+        matches!(classify(200, Some("99999"), maxlag), Reply::Retry { after: Some(d), .. } if d == MAX_RETRY_AFTER)
+    );
+    assert!(matches!(
+        classify(
+            200,
+            None,
+            r#"{"error": {"code": "internal_api_error_DBQueryError"}}"#
+        ),
+        Reply::Retry { .. }
+    ));
+    // an error retrying will not fix fails the request instead of passing for "no changes"
+    assert!(matches!(
+        classify(
+            200,
+            None,
+            r#"{"error": {"code": "badvalue", "info": "Unrecognized value"}}"#
+        ),
+        Reply::Fail(_)
+    ));
+    assert!(matches!(classify(403, None, "{}"), Reply::Fail(_)));
+}
+
+#[test]
+fn only_host_names_are_domains() {
+    for good in [
+        "en.wikipedia.org",
+        "www.wikidata.org",
+        "de.wikipedia.org",
+        "a-b.example.org",
+    ] {
+        assert!(is_host_name(good), "{good}");
+    }
+    for bad in [
+        "",
+        "localhost",
+        "EN.wikipedia.org",
+        "evil.example/x?",
+        "user@host.org",
+        "host.org:8080",
+        "a..b",
+        "-a.org",
+        "a b.org",
+    ] {
+        assert!(!is_host_name(bad), "{bad}");
+    }
+    assert!(HttpWiki::new("evil.example/x?", 1).is_err());
+}
+
+#[test]
+fn revision_requests_do_not_ask_for_user_names() {
+    // the header keeps user_id; a user name would be fetched and thrown away
+    let src = include_str!("../sync.rs");
+    let rvprop = src.lines().find(|l| l.contains("(\"rvprop\",")).unwrap();
+    assert!(
+        !rvprop.contains("|user|") && rvprop.contains("userid"),
+        "{rvprop}"
+    );
 }
 
 #[test]
