@@ -173,10 +173,10 @@ impl<W: Write> BundleWriter<W> {
 
 impl<W: Write> Drop for BundleWriter<W> {
     fn drop(&mut self) {
-        if let Some(mut counting) = self.enc.take() {
-            if let Sink::Zstd(enc) = &mut counting.inner {
-                let _ = enc.do_finish();
-            }
+        if let Some(mut counting) = self.enc.take()
+            && let Sink::Zstd(enc) = &mut counting.inner
+        {
+            let _ = enc.do_finish();
         }
     }
 }

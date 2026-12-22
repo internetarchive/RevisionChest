@@ -32,7 +32,7 @@ workspace version; "Changes from 0.1" below is about them.
 
 ## Building
 
-Stable Rust ≥ 1.85 (edition 2024).
+Stable Rust ≥ 1.88 (edition 2024).
 
 ```bash
 cargo build --release                      # binary at target/release/RevisionChest

@@ -11,7 +11,7 @@ members = [
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/internetarchive/RevisionChest"
 
@@ -27,12 +27,12 @@ bzip2 = "0.6"
 flate2 = "1"
 sevenz-rust2 = { version = "0.21.1", default-features = false }
 # bundles
-zstd = "0.13"
+zstd = "0.14"
 # MediaWiki's base-36 SHA-1 of a revision, written by mwdump's writer
 sha1 = "0.11"
 # metadata sinks
-parquet = "53.0"
-arrow = "53.0"
+parquet = "60.2"
+arrow = "60.2"
 postgres = "0.19"
 r2d2 = "0.8"
 r2d2_postgres = "0.18"
@@ -47,7 +47,6 @@ reqwest = { version = "0.12", features = ["blocking", "json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 moka = { version = "0.12", features = ["sync"] }
-url = "2.5"
 thiserror = "2"
 tempfile = "3"
 

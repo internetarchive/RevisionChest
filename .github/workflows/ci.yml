@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"   # weekly, so a new advisory against a locked crate shows up between changes
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rc
+          POSTGRES_PASSWORD: rc
+          POSTGRES_DB: rc_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U rc" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+        env:
+          REVISIONCHEST_TEST_DATABASE_URL: postgresql://rc:rc@127.0.0.1:5432/rc_test
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo fmt --all -- --check
+
+  audit:
+    # RustSec advisories against Cargo.lock: a vulnerability fails the job; unmaintained,
+    # unsound and yanked crates are reported as warnings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

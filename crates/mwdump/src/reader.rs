@@ -331,10 +331,10 @@ impl<R: BufRead> DumpReader<R> {
                 });
             }
             "contributor" => {
-                if let Some(r) = self.revision.as_mut() {
-                    if Self::attr(e, "deleted").is_some() {
-                        r.user_hidden = true;
-                    }
+                if let Some(r) = self.revision.as_mut()
+                    && Self::attr(e, "deleted").is_some()
+                {
+                    r.user_hidden = true;
                 }
             }
             "minor" => {

@@ -223,22 +223,22 @@ fn main() -> io::Result<()> {
                     revisionchest_meta::postgres::existing_revisions(&cfg2, ids)
                 });
             }
-            if latest.is_none() {
-                if let Some(p) = &s.meta.parquet {
-                    latest = latest_parquet_timestamp(p);
-                    // Without a position, sync starts before the newest recorded
-                    // revision; what the Parquet metadata already records since
-                    // then is not fetched again.
-                    let now = chrono::Utc::now().timestamp().max(0) as u64;
-                    let start = sync::start_time(&s, latest.as_deref(), now)?;
-                    let recorded = parquet_revisions_since(p, &mwrecent::iso(start));
-                    already = Box::new(move |ids: &[u64]| {
-                        ids.iter()
-                            .copied()
-                            .filter(|id| recorded.contains(id))
-                            .collect()
-                    });
-                }
+            if latest.is_none()
+                && let Some(p) = &s.meta.parquet
+            {
+                latest = latest_parquet_timestamp(p);
+                // Without a position, sync starts before the newest recorded
+                // revision; what the Parquet metadata already records since
+                // then is not fetched again.
+                let now = chrono::Utc::now().timestamp().max(0) as u64;
+                let start = sync::start_time(&s, latest.as_deref(), now)?;
+                let recorded = parquet_revisions_since(p, &mwrecent::iso(start));
+                already = Box::new(move |ids: &[u64]| {
+                    ids.iter()
+                        .copied()
+                        .filter(|id| recorded.contains(id))
+                        .collect()
+                });
             }
             if s.overlap.is_some() {
                 log("--overlap is replaced by the committed position and --tail; ignoring it");
@@ -248,14 +248,14 @@ fn main() -> io::Result<()> {
             // --ongoing sync leaves complete metadata on disk after every cycle
             // (a Parquet file has no footer, and cannot be read, until closed).
             // A single --parquet file would be truncated by every cycle.
-            if s.ongoing {
-                if let Some(p) = s.meta.parquet.as_ref().filter(|p| !p.is_dir()) {
-                    eprintln!(
-                        "error: --ongoing writes one metadata file per cycle; --parquet must be an existing directory, not {}",
-                        p.display()
-                    );
-                    std::process::exit(2);
-                }
+            if s.ongoing
+                && let Some(p) = s.meta.parquet.as_ref().filter(|p| !p.is_dir())
+            {
+                eprintln!(
+                    "error: --ongoing writes one metadata file per cycle; --parquet must be an existing directory, not {}",
+                    p.display()
+                );
+                std::process::exit(2);
             }
             let wiki = Box::new(sync::HttpWiki::new(&s.domain, s.max_retries)?);
             let now = Box::new(|| chrono::Utc::now().timestamp().max(0) as u64);
