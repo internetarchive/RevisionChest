@@ -139,16 +139,17 @@ environment or `.env`.
 ## The bundle format
 
 ```text
-# page_id=101 ns=0 rev_id=1001 parent_rev_id= timestamp=2004-01-01T00:00:00Z user_id=7
+# page_id=101 ns=0 rev_id=1001 parent_rev_id= timestamp=2004-01-01T00:00:00Z
  '''Example Island''' is an island.
  
  == References ==
-# page_id=101 ns=0 rev_id=1002 parent_rev_id=1001 timestamp=2005-06-15T12:00:00Z user_id=0
+# page_id=101 ns=0 rev_id=1002 parent_rev_id=1001 timestamp=2005-06-15T12:00:00Z
  …
 ```
 
-`parent_rev_id` is empty for a first revision; `user_id` is `0` for
-anonymous or hidden contributors. A revision whose text the wiki has hidden
+`parent_rev_id` is empty for a first revision. No contributor is recorded:
+bundles written before mwrev 0.2 also carry a `user_id`, which readers skip.
+A revision whose text the wiki has hidden
 (revision deletion or suppression) is written with no text lines and a
 trailing ` text_hidden=1` on its header, so a reader can tell "hidden" from
 "blank"; other headers do not carry the key, and readers ignore keys they do

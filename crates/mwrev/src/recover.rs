@@ -131,7 +131,6 @@ mod tests {
             rev_id,
             parent_rev_id: None,
             timestamp: "2026-10-19T00:00:00Z".into(),
-            user_id: 1,
             text_hidden,
         }
     }

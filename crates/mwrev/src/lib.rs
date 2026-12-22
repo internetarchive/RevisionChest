@@ -4,16 +4,17 @@
 //! line followed by its text with every line prefixed by a single space:
 //!
 //! ```text
-//! # page_id=101 ns=0 rev_id=1001 parent_rev_id= timestamp=2004-01-01T00:00:00Z user_id=7
+//! # page_id=101 ns=0 rev_id=1001 parent_rev_id= timestamp=2004-01-01T00:00:00Z
 //!  '''Example Island''' is an island.
 //!
 //!  == References ==
-//! # page_id=101 ns=0 rev_id=1002 parent_rev_id=1001 timestamp=2005-06-15T12:00:00Z user_id=0
+//! # page_id=101 ns=0 rev_id=1002 parent_rev_id=1001 timestamp=2005-06-15T12:00:00Z
 //!  …
 //! ```
 //!
-//! `parent_rev_id` is empty for a page's first revision; `user_id` is `0`
-//! when the contributor is anonymous or hidden. A revision whose text the
+//! `parent_rev_id` is empty for a page's first revision. No contributor is
+//! recorded: bundles written before mwrev 0.2 also carry a `user_id`, which
+//! readers skip. A revision whose text the
 //! source hid (revision deletion, suppression) has no text lines and a
 //! trailing ` text_hidden=1` on its header, so a reader can tell "hidden"
 //! from "blank"; the key is absent otherwise. The text is written line by

@@ -613,14 +613,11 @@ fn only_host_names_are_domains() {
 }
 
 #[test]
-fn revision_requests_do_not_ask_for_user_names() {
-    // the header keeps user_id; a user name would be fetched and thrown away
+fn revision_requests_do_not_ask_for_users() {
+    // bundles record no contributor: neither the name nor the account id is fetched
     let src = include_str!("../sync.rs");
     let rvprop = src.lines().find(|l| l.contains("(\"rvprop\",")).unwrap();
-    assert!(
-        !rvprop.contains("|user|") && rvprop.contains("userid"),
-        "{rvprop}"
-    );
+    assert!(!rvprop.contains("user"), "{rvprop}");
 }
 
 #[test]

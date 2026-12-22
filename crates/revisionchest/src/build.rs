@@ -104,7 +104,6 @@ pub fn build_file(
                     rev_id: r.id,
                     parent_rev_id: r.parent_id,
                     timestamp: r.timestamp.clone(),
-                    user_id: r.user_id.unwrap_or(0),
                     text_hidden: r.text_hidden,
                 };
                 let loc = writer.write_revision(&header, &r.text)?;
