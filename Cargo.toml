@@ -43,7 +43,9 @@ rayon = "1.10"
 crossbeam-channel = "0.5"
 chrono = "0.4"
 dotenvy = "0.15"
-reqwest = { version = "0.12", features = ["blocking", "json"] }
+# default-features off: 0.13 made rustls with aws-lc the default TLS; keep native-tls (the
+# system OpenSSL and trust store), as with 0.12. query: .query() is behind a feature since 0.13
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "native-tls", "charset", "http2", "system-proxy"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 moka = { version = "0.12", features = ["sync"] }
