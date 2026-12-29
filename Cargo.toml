@@ -22,7 +22,7 @@ mwrecent = { path = "crates/mwrecent" }
 revisionchest-meta = { path = "crates/revisionchest-meta" }
 
 # dump reading
-quick-xml = "0.42"
+quick-xml = "0.43"
 bzip2 = "0.6"
 flate2 = "1"
 sevenz-rust2 = { version = "0.28.0", default-features = false }
